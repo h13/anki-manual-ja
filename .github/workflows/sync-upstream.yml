@@ -3,38 +3,43 @@ name: Sync with upstream
 on:
   schedule:
     # 毎日朝5時（JST）
-    - cron: '0 20 * * *'
+    - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       create_pr:
-        description: 'Create PR instead of auto-merge'
+        description: "Create PR instead of auto-merge"
         type: boolean
         default: false
       dry_run:
-        description: 'Dry run (no push/PR)'
+        description: "Dry run (no push/PR)"
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+permissions: {}
 
 jobs:
-    sync:
-      runs-on: ubuntu-latest
-      outputs:
-        has_changes: ${{ steps.sync.outputs.has_changes }}
-        unresolved_conflicts: ${{ steps.sync.outputs.unresolved_conflicts }}
-        pr_url: ${{ steps.pr.outputs.pr_url }}
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # merge + push the sync branch
+      pull-requests: write # open the sync PR, enable auto-merge
+      issues: write # create labels
+    outputs:
+      has_changes: ${{ steps.sync.outputs.has_changes }}
+      unresolved_conflicts: ${{ steps.sync.outputs.unresolved_conflicts }}
+      pr_url: ${{ steps.pr.outputs.pr_url }}
 
-      steps:
+    steps:
       - name: Generate token
         id: generate_token
-        uses: tibdex/github-app-token@3beb63f4bd073e61482598c45c71c1019b59b73a # v2.1.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app_id: ${{ secrets.APP_ID }}
-          private_key: ${{ secrets.APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # Scope the installation token to what the sync actually does.
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
         continue-on-error: true
 
       - name: Check token availability
@@ -117,11 +122,13 @@ jobs:
       - name: Perform sync
         if: steps.check.outputs.has_updates == 'true'
         id: sync
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: |
           # Start merge
           echo "🔄 Starting merge from upstream/main..."
           git merge upstream/main --no-commit --no-ff || true
-          
+
           # Read exclusions from config or use defaults
           if [ "${{ steps.config.outputs.config_exists }}" == "true" ]; then
             # Parse YAML and exclude files
@@ -138,7 +145,7 @@ jobs:
               git checkout -- "$pattern" 2>/dev/null || true
             done
           fi
-          
+
           # Handle conflicts
           CONFLICTS=$(git diff --name-only --diff-filter=U)
           if [ -n "$CONFLICTS" ]; then
@@ -165,7 +172,7 @@ jobs:
               echo "unresolved_conflicts=true" >> "$GITHUB_OUTPUT"
             fi
           fi
-          
+
           # Check for changes
           if ! git diff --cached --quiet; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
@@ -186,7 +193,7 @@ jobs:
             } > change_summary.md
             
             # Commit
-            if [ "${{ github.event.inputs.dry_run }}" != "true" ]; then
+            if [ "$DRY_RUN" != "true" ]; then
               git commit -m "sync: Update from upstream ankitects/anki-manual@${{ steps.check.outputs.upstream_short }}
 
               Auto-sync from upstream repository
@@ -210,6 +217,7 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ steps.generate_token.outputs.token || secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
+          CREATE_PR: ${{ github.event.inputs.create_pr }}
         run: |
           # Create PR body file
           {
@@ -223,13 +231,13 @@ jobs:
             echo "- **Target:** \`main\`"
             echo ""
           } > pr_body.md
-          
+
           # Add change summary if available
           if [ -f change_summary.md ]; then
             cat change_summary.md >> pr_body.md
             echo "" >> pr_body.md
           fi
-          
+
           {
             echo "### 🛡️ Protected Files"
             echo "The following patterns were excluded from sync:"
@@ -245,7 +253,7 @@ jobs:
 
             echo ""
           } >> pr_body.md
-          
+
           if [ "${{ steps.sync.outputs.unresolved_conflicts }}" == "true" ]; then
             {
               echo "### ⚠️ Manual Review Required"
@@ -259,7 +267,7 @@ jobs:
               echo "This PR will be automatically merged if all checks pass."
             } >> pr_body.md
           fi
-          
+
           {
             echo ""
             echo "---"
@@ -270,13 +278,13 @@ jobs:
           echo "Creating PR with branch: ${{ steps.branch.outputs.branch_name }}"
           echo "PR body file contents:"
           cat pr_body.md
-          
+
           # Try to create labels first (ignore errors)
           echo "Ensuring labels exist..."
           gh label create "upstream-sync" --description "Changes from upstream repository" --color "0366d6" --repo "${{ github.repository }}" 2>/dev/null || true
           gh label create "automated" --description "Automated by GitHub Actions" --color "f9d0c4" --repo "${{ github.repository }}" 2>/dev/null || true
           gh label create "needs-review" --description "Requires manual review" --color "d93f0b" --repo "${{ github.repository }}" 2>/dev/null || true
-          
+
           # Create PR (first without labels to avoid errors)
           echo "Creating PR..."
           PR_URL=$(gh pr create \
@@ -285,7 +293,7 @@ jobs:
             --body-file pr_body.md \
             --base main \
             --head "${{ steps.branch.outputs.branch_name }}")
-          
+
           if [ -n "$PR_URL" ]; then
             echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
             echo "✅ Created PR: $PR_URL"
@@ -300,17 +308,19 @@ jobs:
           fi
 
           # Auto-merge if no conflicts and not manual mode
-          if [ "${{ github.event.inputs.create_pr }}" != "true" ] && [ "${{ steps.sync.outputs.unresolved_conflicts }}" != "true" ]; then
+          if [ "$CREATE_PR" != "true" ] && [ "${{ steps.sync.outputs.unresolved_conflicts }}" != "true" ]; then
             echo "🤖 Enabling auto-merge..."
             gh pr merge --auto --merge --delete-branch "$PR_URL"
           fi
 
-    notify:
-      needs: sync
-      if: always() && needs.sync.outputs.has_changes == 'true'
-      runs-on: ubuntu-latest
-      
-      steps:
+  notify:
+    needs: sync
+    if: always() && needs.sync.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+
+    steps:
       - name: Create issue for conflicts
         if: needs.sync.outputs.unresolved_conflicts == 'true'
         env:
