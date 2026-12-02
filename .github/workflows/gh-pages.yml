@@ -7,9 +7,15 @@ on:
       - test
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-26.04
+    # actions-gh-pages pushes the built book to the gh-pages branch
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
