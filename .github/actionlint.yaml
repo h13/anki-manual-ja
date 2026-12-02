@@ -1,0 +1,5 @@
+self-hosted-runner:
+  # Not self-hosted: ubuntu-26.04 is a GitHub-hosted runner label newer than
+  # the built-in list of the pinned actionlint release.
+  labels:
+    - ubuntu-26.04
