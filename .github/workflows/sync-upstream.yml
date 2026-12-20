@@ -156,10 +156,10 @@ jobs:
             if [ "${{ steps.config.outputs.config_exists }}" == "true" ]; then
               echo "$CONFLICTS" | while read -r file; do
                 # Check conflict resolution rules
-                if yq eval ".conflict_resolution.ours[] | select(. == \"$file\" or . == \"${file%/*}/**\")" .github/sync-config.yml | grep -q .; then
+                if grep -q . <<< "$(yq eval ".conflict_resolution.ours[] | select(. == \"$file\" or . == \"${file%/*}/**\")" .github/sync-config.yml)"; then
                   echo "🔧 Keeping our version: $file"
                   git checkout --ours "$file" && git add "$file"
-                elif yq eval ".conflict_resolution.theirs[] | select(. == \"$file\" or . == \"${file%/*}/**\")" .github/sync-config.yml | grep -q .; then
+                elif grep -q . <<< "$(yq eval ".conflict_resolution.theirs[] | select(. == \"$file\" or . == \"${file%/*}/**\")" .github/sync-config.yml)"; then
                   echo "🔧 Taking upstream version: $file"
                   git checkout --theirs "$file" && git add "$file"
                 fi
@@ -167,7 +167,7 @@ jobs:
             fi
             
             # Check remaining conflicts
-            if git diff --name-only --diff-filter=U | grep -q .; then
+            if grep -q . <<< "$(git diff --name-only --diff-filter=U)"; then
               echo "❌ Unresolved conflicts remain"
               echo "unresolved_conflicts=true" >> "$GITHUB_OUTPUT"
             fi
